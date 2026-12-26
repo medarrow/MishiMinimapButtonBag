@@ -1,0 +1,10 @@
+## Interface: 11200
+## Title: MishiMinimapButtonBag
+## Notes: Collects the buttons attached to the minimap into one bag button. /mbb help for commands.
+## Author: medarrow
+## Version: 1.1.0
+## SavedVariables: MishiMinimapButtonBagDB
+## OptionalDeps: pfUI, MoveAnything
+
+MishiMinimapButtonBag.lua
+Options.lua

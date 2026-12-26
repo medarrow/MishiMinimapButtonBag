@@ -1,0 +1,8 @@
+<Bindings>
+	<Binding name="MISHIMINIMAPBUTTONBAG_TOGGLE" header="MISHIMINIMAPBUTTONBAG">
+		MishiMinimapButtonBag.Toggle();
+	</Binding>
+	<Binding name="MISHIMINIMAPBUTTONBAG_ADD">
+		MishiMinimapButtonBag.AddHovered();
+	</Binding>
+</Bindings>
