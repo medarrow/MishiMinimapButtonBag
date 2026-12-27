@@ -1,15 +1,17 @@
 -- MishiMinimapButtonBag: gathers the buttons that addons attach to the minimap into one
 -- popup bag, opened from a single minimap button. Plain Lua 5.0 / stock 1.12 API.
 
-local VERSION = "1.1.0"
+local VERSION = "1.1.2"
 
 local defaults = {
     angle = 215,      -- bag button position around the minimap, in degrees
     columns = 5,
+    scale = 1,        -- size of the bag button and the open bag
     buttonStrata = "MEDIUM",
     bagStrata = "HIGH",
     -- free = { x, y }: set by /mbb center; the button sits on the screen, this far from its
     -- center, instead of on the minimap
+    locked = false,   -- true: the bag button can't be dragged
     enabled = true,   -- false: leave every button on the minimap
     keep = {},        -- [frameName] = true: never collect this one
     added = {},       -- [frameName] = true: added by hand with /mbb add, collected wherever it lives
@@ -45,6 +47,7 @@ local CELL, PAD = 34, 8
 -- /mbb add refuses frames bigger than the average collected button by more than this factor
 -- (a little slack, so a 33 px button still fits when the average is 31).
 local ADD_SLACK = 1.2
+local MIN_SCALE, MAX_SCALE = 0.5, 2
 local DEFAULT_BUTTON_SIZE = 32   -- average used while the bag is empty
 
 local db
@@ -286,12 +289,13 @@ local function RingRadius()
 end
 
 local function PlaceBagButton()
+    local s = db.scale   -- offsets count in the button's own scale
     bagButton:ClearAllPoints()
     if db.free then
-        bagButton:SetPoint("CENTER", UIParent, "CENTER", db.free.x, db.free.y)
+        bagButton:SetPoint("CENTER", UIParent, "CENTER", db.free.x / s, db.free.y / s)
     else
         local a, r = math.rad(db.angle), RingRadius()
-        bagButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+        bagButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r / s, math.sin(a) * r / s)
     end
 end
 
@@ -304,6 +308,14 @@ local function ApplyStrata()
     bagButton:SetFrameLevel(8)
     bagFrame:SetFrameStrata(db.bagStrata)
     Layout()
+end
+
+local function SetScale(scale)
+    db.scale = math.max(MIN_SCALE, math.min(MAX_SCALE, scale))
+    bagButton:SetScale(db.scale)
+    bagFrame:SetScale(db.scale)
+    PlaceBagButton()
+    if bagFrame:IsShown() then AnchorBag() end
 end
 
 local function DragOnMinimap()
@@ -337,8 +349,13 @@ end
 
 local ResetButton
 
+-- Another addon that places the button itself sets bagButton.fittedBy to its own name
+-- (WIIIUI does), and overrides the button's SetPoint and SetScale.
 local function SetDragScripts()
+    local dragging
     bagButton:SetScript("OnDragStart", function()
+        if db.locked or bagButton.fittedBy then return end
+        dragging = true
         if db.free then
             dragX, dragY = GetCursorPosition()
             startX, startY = db.free.x, db.free.y
@@ -350,6 +367,8 @@ local function SetDragScripts()
         end)
     end)
     bagButton:SetScript("OnDragStop", function()
+        if not dragging then return end
+        dragging = nil
         StopDrag()
         if db.free and CursorOnMinimap() then
             DragOnMinimap()
@@ -370,7 +389,7 @@ ResetButton = function(free)
     db.free = free
     StopDrag()
     bagButton:SetParent(ButtonParent())
-    bagButton:SetScale(1)
+    bagButton:SetScale(db.scale)
     bagButton:SetAlpha(1)
     bagButton:Show()
     SetDragScripts()
@@ -414,16 +433,31 @@ local function FlashButton()
             this:SetAlpha(0.6 + 0.4 * math.sin(this.left * 8))
         end)
     end
+    flash:SetScale(db.scale)
     flash:ClearAllPoints()
     flash:SetPoint("CENTER", bagButton, "CENTER", 0, 0)
     flash.left = 5
     flash:Show()
 end
 
+-- True, with a message, when another addon holds the button, so it can't be moved from here
+local function HeldElsewhere()
+    local holder = bagButton.fittedBy
+    if not holder then return false end
+    ResetButton(db.free)   -- still undoes hiding and fading
+    FlashButton()
+    Print(holder .. " holds the bag button in place, where it's flashing."
+        .. (holder == "WIIIUI" and " To move it, turn off \"Fit the button bag next to the minimap\" in WIIIUI's options, under Layout." or ""))
+    return true
+end
+
 local function CenterButton()
+    if HeldElsewhere() then return end
     ResetButton({ x = 0, y = 0 })
     FlashButton()
-    Print("the bag button is in the middle of the screen. Drag it anywhere; drop it on the minimap to attach it again.")
+    Print("the bag button is in the middle of the screen. "
+        .. (db.locked and "It's locked; /mbb lock unlocks it, so you can drag it."
+            or "Drag it anywhere; drop it on the minimap to attach it again."))
 end
 
 local function FindLostButton()
@@ -433,6 +467,7 @@ local function FindLostButton()
         Print("the bag button is on screen, where it's flashing. If something covers it, raise it in /mbb options, or use /mbb center.")
         return
     end
+    if HeldElsewhere() then return end
     -- pfUI's panel would take it off the minimap again
     local taken = bagButton:GetParent() ~= ButtonParent()
     if not taken and OnScreen(MinimapSpot(db.angle)) then
@@ -485,13 +520,26 @@ local function CreateBagButton()
         end
     end)
     SetDragScripts()
+    b:SetScale(db.scale)
+    bagFrame:SetScale(db.scale)
     b:SetScript("OnEnter", function()
         GameTooltip:SetOwner(this, "ANCHOR_LEFT")
         GameTooltip:AddLine("Mishi Minimap Button Bag")
         GameTooltip:AddLine(table.getn(order) .. " buttons collected", 1, 1, 1)
         GameTooltip:AddLine("Left-click: open / close", 0.8, 0.8, 0.8)
         GameTooltip:AddLine("Right-click: rescan the minimap", 0.8, 0.8, 0.8)
-        GameTooltip:AddLine(db.free and "Drag: move (drop on the minimap to attach)" or "Drag: move around the minimap", 0.8, 0.8, 0.8)
+        if b.fittedBy then
+            GameTooltip:AddLine("Held in place by " .. b.fittedBy, 1, 0.82, 0)
+            if b.fittedBy == "WIIIUI" then
+                GameTooltip:AddLine("To move it: WIIIUI's options, Layout, turn off", 0.8, 0.8, 0.8)
+                GameTooltip:AddLine("\"Fit the button bag next to the minimap\"", 0.8, 0.8, 0.8)
+            end
+        elseif db.locked then
+            GameTooltip:AddLine("Locked in place. /mbb lock: unlock", 1, 0.82, 0)
+        else
+            GameTooltip:AddLine(db.free and "Drag: move (drop on the minimap to attach)" or "Drag: move around the minimap", 0.8, 0.8, 0.8)
+            GameTooltip:AddLine("/mbb lock: lock in place", 0.8, 0.8, 0.8)
+        end
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -517,7 +565,7 @@ local function AverageButtonSize()
         end
     end
     if n == 0 then return DEFAULT_BUTTON_SIZE end
-    return sum / n
+    return sum / n / db.scale   -- the bag's own scale says nothing about button size
 end
 
 local function IsInside(f, ancestor)
@@ -545,7 +593,8 @@ local function AddFrame(frame)
     if not frame then Print("nothing with a name under the cursor.") return end
     local name = frame:GetName()
     if collected[frame] then Print(name .. " is already in the bag.") return end
-    if refuse[name] or IsInside(frame, bagFrame) then Print(name .. " can't go in the bag.") return end
+    if refuse[name] or IsInside(frame, bagFrame)
+        or IsInside(frame, MishiMinimapButtonBagOptions) then Print(name .. " can't go in the bag.") return end
     local w, h = ScreenSize(frame)
     local avg = AverageButtonSize()
     if w <= 0 or h <= 0 or math.max(w, h) > avg * ADD_SLACK then
@@ -582,6 +631,32 @@ local function AddHovered()
     AddFrame(f)
 end
 
+-- The same from the options window. Without MoveAnythingPlus the mouse is on the clicked
+-- button, so give time to point at the one to add. onTick gets the seconds left, then nil.
+local ADD_DELAY = 4
+local addTimer = CreateFrame("Frame")
+addTimer:Hide()
+addTimer:SetScript("OnUpdate", function()
+    this.left = this.left - arg1
+    if this.left > 0 then
+        this.onTick(math.ceil(this.left))
+    else
+        this:Hide()
+        this.onTick(nil)
+        AddHovered()
+    end
+end)
+
+local function AddFromMenu(onTick)
+    if type(MoveAnything_StartPicker) == "function" then
+        AddHovered()
+        return
+    end
+    addTimer.left = ADD_DELAY
+    addTimer.onTick = onTick
+    addTimer:Show()
+end
+
 ---------------------------------------------------------------------------------------
 -- Slash commands
 
@@ -612,7 +687,9 @@ local function Usage()
     Print("/mbb cols <n> - buttons per row (now " .. db.columns .. ")")
     Print("/mbb scan - look for new buttons now")
     Print("/mbb on, /mbb off - collect buttons, or put them all back on the minimap")
-    Print("/mbb options - window for layering (strata) and buttons per row")
+    Print("/mbb options - window for strata, scale, buttons per row and adding buttons")
+    Print("/mbb scale <n> - size of the button and the bag, " .. MIN_SCALE .. " to " .. MAX_SCALE .. " (now " .. db.scale .. ")")
+    Print("/mbb lock - lock the bag button so it can't be dragged, or unlock it (now " .. (db.locked and "locked" or "unlocked") .. ")")
     Print("/mbb lost - find the bag button, and bring it back if it's off screen or hidden")
     Print("/mbb center - put the bag button in the middle of the screen")
     Print("/mbb reset - move the bag button back to its default spot on the minimap")
@@ -667,6 +744,20 @@ local function Slash(msg)
         Layout()
         MishiMinimapButtonBag.RefreshOptions()
         Print("now " .. db.columns .. " buttons per row.")
+    elseif cmd == "scale" then
+        local n = tonumber(rest)
+        if not n or n < MIN_SCALE or n > MAX_SCALE then
+            Print("scale is " .. db.scale .. "; give a number from " .. MIN_SCALE .. " to " .. MAX_SCALE .. " (1 is normal).")
+            return
+        end
+        SetScale(n)
+        MishiMinimapButtonBag.RefreshOptions()
+        Print("scale is now " .. db.scale .. ".")
+    elseif cmd == "lock" or cmd == "unlock" then
+        db.locked = cmd == "lock" and not db.locked
+        MishiMinimapButtonBag.RefreshOptions()
+        Print(db.locked and "the bag button is locked in place. /mbb lock again to unlock it."
+            or "the bag button is unlocked; drag it to move it.")
     elseif cmd == "on" then
         db.enabled = true
         Scan()
@@ -678,6 +769,7 @@ local function Slash(msg)
         Layout()
         Print("all buttons put back on the minimap. /mbb on to collect again.")
     elseif cmd == "reset" then
+        if HeldElsewhere() then return end
         db.angle = defaults.angle
         ResetButton(nil)
         Print("bag button moved back to the minimap.")
@@ -736,7 +828,8 @@ MishiMinimapButtonBag = {
     Scan = Scan, Layout = Layout, Toggle = ToggleBag,
     Collected = function() return order end,
     Release = Release,
-    Add = AddFrame, AddHovered = AddHovered,
+    Add = AddFrame, AddHovered = AddHovered, AddFromMenu = AddFromMenu,
+    SetScale = SetScale, MIN_SCALE = MIN_SCALE, MAX_SCALE = MAX_SCALE,
     Lost = FindLostButton, Center = CenterButton,
     ApplyStrata = ApplyStrata,
     GetDB = function() return db end,

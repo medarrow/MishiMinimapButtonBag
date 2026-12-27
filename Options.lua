@@ -1,5 +1,6 @@
 -- The /mbb options window: how high the bag button and the open bag sit above other
--- windows (frame strata), and how many buttons go in a row.
+-- windows (frame strata), how many buttons go in a row, their scale, the lock for the bag
+-- button, and a button for /mbb add.
 
 local MBB = MishiMinimapButtonBag
 
@@ -15,6 +16,7 @@ local MAX_COLUMNS = 20
 
 local window
 local rows = {}
+local lockCheck, scaleSlider, scaleLabel, refreshing
 
 local function StrataIndex(value)
     for i = 1, table.getn(STRATA) do
@@ -49,8 +51,17 @@ local settings = {
     } },
 }
 
+local function ShowScale()
+    scaleLabel:SetText(string.format("Scale: %d%%", math.floor(MBB.GetDB().scale * 100 + 0.5)))
+end
+
 local function Refresh()
     if not window then return end
+    refreshing = true   -- the slider snaps to its steps; don't write that back
+    scaleSlider:SetValue(MBB.GetDB().scale)
+    refreshing = nil
+    ShowScale()
+    lockCheck:SetChecked(MBB.GetDB().locked)
     for i = 1, table.getn(rows) do
         local r = rows[i]
         local v = r.data.get()
@@ -80,20 +91,21 @@ local function ArrowButton(parent, direction, data, delta)
     return b
 end
 
-local function PanelButton(name, text, x, onClick)
+local function PanelButton(name, text, x, y, width, onClick)
     local b = CreateFrame("Button", "MishiMinimapButtonBagOptions" .. name, window, "UIPanelButtonTemplate")
-    b:SetWidth(130)
+    b:SetWidth(width)
     b:SetHeight(22)
-    b:SetPoint("BOTTOM", window, "BOTTOM", x, 20)
+    b:SetPoint("BOTTOM", window, "BOTTOM", x, y)
     b:SetText(text)
     b:SetScript("OnClick", onClick)
+    return b
 end
 
 local function Create()
     window = CreateFrame("Frame", "MishiMinimapButtonBagOptions", UIParent)
     window:Hide()
     window:SetWidth(360)
-    window:SetHeight(230)
+    window:SetHeight(330)
     window:SetPoint("CENTER", UIParent, "CENTER", 0, 160)
     window:SetFrameStrata("FULLSCREEN_DIALOG")
     window:SetToplevel(true)
@@ -137,13 +149,49 @@ local function Create()
         rows[i] = { data = data, up = up, down = down, value = value }
     end
 
-    local hint = window:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-    hint:SetPoint("TOP", window, "TOP", 0, -146)
-    hint:SetWidth(310)
-    hint:SetText("Raise it if other windows cover the button or bag.")
+    local y = -58 - table.getn(settings) * 30
+    scaleLabel = window:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    scaleLabel:SetPoint("LEFT", window, "TOPLEFT", 26, y)
 
-    PanelButton("Find", "Find button", -70, MBB.Lost)
-    PanelButton("Center", "Center button", 70, MBB.Center)
+    local name = "MishiMinimapButtonBagOptionsScale"
+    scaleSlider = CreateFrame("Slider", name, window, "OptionsSliderTemplate")
+    scaleSlider:SetWidth(170)
+    scaleSlider:SetPoint("CENTER", window, "TOPRIGHT", -112, y)
+    scaleSlider:SetMinMaxValues(MBB.MIN_SCALE, MBB.MAX_SCALE)
+    scaleSlider:SetValueStep(0.05)
+    getglobal(name .. "Text"):SetText("")
+    getglobal(name .. "Low"):SetText(MBB.MIN_SCALE * 100 .. "%")
+    getglobal(name .. "High"):SetText(MBB.MAX_SCALE * 100 .. "%")
+    scaleSlider:SetScript("OnValueChanged", function()
+        if refreshing then return end
+        MBB.SetScale(math.floor(this:GetValue() * 20 + 0.5) / 20)
+        ShowScale()
+    end)
+
+    lockCheck = CreateFrame("CheckButton", "MishiMinimapButtonBagOptionsLock", window, "UICheckButtonTemplate")
+    lockCheck:SetWidth(26)
+    lockCheck:SetHeight(26)
+    lockCheck:SetPoint("LEFT", window, "TOPLEFT", 22, y - 38)
+    local lockText = getglobal("MishiMinimapButtonBagOptionsLockText")
+    lockText:SetFontObject(GameFontHighlight)
+    lockText:SetText("Lock the bag button in place")
+    lockCheck:SetScript("OnClick", function()
+        MBB.GetDB().locked = this:GetChecked() and true or false
+    end)
+
+    local hint = window:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    hint:SetPoint("TOP", window, "TOP", 0, -218)
+    hint:SetWidth(310)
+    hint:SetText("Strata: raise it if other windows cover the button or bag.")
+
+    local add
+    add = PanelButton("Add", "Add a button to the bag", 0, 50, 270, function()
+        MBB.AddFromMenu(function(left)
+            add:SetText(left and ("Point at the button to add: " .. left) or "Add a button to the bag")
+        end)
+    end)
+    PanelButton("Find", "Find button", -70, 22, 130, MBB.Lost)
+    PanelButton("Center", "Center button", 70, 22, 130, MBB.Center)
 end
 
 MBB.RefreshOptions = Refresh
